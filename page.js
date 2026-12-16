@@ -14,14 +14,14 @@ const T = {
     cancel: "Cancel", name: "Server name", folder: "Folder (absolute path)", keyName: "Key in Settings -> Keys",
     keyMissing: "This key is not in Settings -> Keys yet. Add it there, then come back.", keys: "Open Settings -> Keys",
     done: "Added. Open a new session to use it.", oauthNote: "On first use, Claude Code asks you to sign in in your browser.",
-    empty: "No service matches.", err: "Failed" },
+    loading: "Loading...", empty: "No service matches.", err: "Failed" },
   fr: { title: "Connexion rapide MCP", sub: "Branchez un service à Claude en deux clics. Une clé n'est jamais saisie ici : elle est lue dans Réglages -> Clés.",
     search: "Chercher un service", all: "Tous", dev: "Code", work: "Travail", docs: "Docs", data: "Données", local: "Sur ce serveur",
     none: "Libre", oauth: "Connexion", key: "Clé", added: "Connecté", connect: "Connecter",
     cancel: "Annuler", name: "Nom du serveur", folder: "Dossier (chemin absolu)", keyName: "Clé dans Réglages -> Clés",
     keyMissing: "Cette clé n'est pas encore dans Réglages -> Clés. Ajoutez-la, puis revenez.", keys: "Ouvrir Réglages -> Clés",
     done: "Ajouté. Ouvrez une nouvelle session pour l'utiliser.", oauthNote: "Au premier usage, Claude Code vous demande de vous connecter dans le navigateur.",
-    empty: "Aucun service ne correspond.", err: "Échec" },
+    loading: "Chargement...", empty: "Aucun service ne correspond.", err: "Échec" },
 };
 
 const h = (tag, attrs = {}, ...kids) => {
@@ -37,7 +37,7 @@ const h = (tag, attrs = {}, ...kids) => {
 export function mount(el, ctx) {
   const L = T[ctx.lang] || T.en;
   const dark = ctx.theme === "dark";
-  const st = { services: [], cat: "all", q: "", open: null, busy: false, msg: null };
+  const st = { services: [], loading: true, installed: {}, cat: "all", q: "", open: null, busy: false, msg: null };
 
   const logo = (s) => {
     const m = IMG[s.id];
@@ -61,7 +61,8 @@ export function mount(el, ctx) {
 
   async function load() {
     try { st.services = (await ctx.api("services")).services; } catch (e) { st.msg = { bad: true, text: L.err }; }
-    render();
+    st.loading = false; render();
+    try { st.installed = (await ctx.api("installed")).installed || {}; render(); } catch (e) { /* states stay unknown */ }
   }
 
   async function connect(s, form) {
@@ -97,8 +98,8 @@ export function mount(el, ctx) {
         h("button", { class: "ui-btn", disabled: st.busy ? "" : null, onclick: () => {
           if (s.folder && !f.folder.trim()) return;
           connect(s, f); } }, L.connect),
-        h("button", { class: "ui-btn", onclick: () => { st.open = null; render(); } }, L.cancel),
-        noKey && h("button", { class: "ui-btn", onclick: () => ctx.navigate("/settings") }, L.keys)));
+        h("button", { class: "ui-btn ui-secondary", onclick: () => { st.open = null; render(); } }, L.cancel),
+        noKey && h("button", { class: "ui-btn ui-outline", onclick: () => ctx.navigate("/settings") }, L.keys)));
   }
 
   function render() {
@@ -112,17 +113,17 @@ export function mount(el, ctx) {
       list.map((s) => h("button", { class: "ui-card", style: "text-align:left;padding:14px;display:grid;gap:8px;cursor:pointer;font:inherit;color:inherit",
         onclick: () => { st.open = s.id; st.msg = null; render(); } },
         h("span", { style: "display:flex;gap:10px;align-items:center" }, logo(s), h("strong", {}, s.label),
-          h("span", { class: "ui-badge", style: "margin-left:auto" }, s.state ? L.added : L[s.auth])),
+          h("span", { class: "ui-badge", style: "margin-left:auto" }, st.installed[s.id] ? L.added : L[s.auth])),
         h("span", { class: "ui-muted" }, s[ctx.lang] || s.en))));
     const open = st.services.find((s) => s.id === st.open);
     root.replaceChildren(...[
       h("h1", { class: "ui-h1" }, L.title), h("p", { class: "ui-muted" }, L.sub),
       st.msg && h("p", { role: "status", style: `margin:8px 0;${st.msg.bad ? "color:var(--danger,#c0392b)" : ""}` }, st.msg.text),
       h("div", { class: "ui-row", style: "gap:8px;flex-wrap:wrap;margin:12px 0" }, search,
-        cats.map((c) => h("button", { class: "ui-btn", "aria-pressed": String(st.cat === c), style: st.cat === c ? "font-weight:700;text-decoration:underline" : "",
+        cats.map((c) => h("button", { class: "ui-btn ui-secondary ui-sm", "aria-pressed": String(st.cat === c), style: st.cat === c ? "font-weight:700;outline:2px solid currentColor" : "",
           onclick: () => { st.cat = c; render(); } }, L[c]))),
       open && dialog(open),
-      list.length ? grid : h("p", { class: "ui-muted" }, L.empty)].filter(Boolean));
+      list.length ? grid : h("p", { class: "ui-muted" }, st.loading ? L.loading : L.empty)].filter(Boolean));
   }
 
   render();

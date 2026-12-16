@@ -46,7 +46,7 @@ KEY = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 
 
 def _maxxing(*args):
-    r = subprocess.run(["maxxing", "mcp", *args], capture_output=True, text=True, timeout=25)
+    r = subprocess.run(["maxxing", "mcp", *args], capture_output=True, text=True, timeout=28)
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
@@ -68,12 +68,12 @@ def _has_key(ctx, name):
 
 
 def handle(ctx, method, path, query, body):
+    if path == "installed" and method == "GET":   # slow (about 10 s on a Raspberry Pi): asked after the catalogue
+        return {"installed": _installed()}
     if path == "services" and method == "GET":
-        inst = _installed()
         out = []
         for s in SERVICES:
             d = {k: v for k, v in s.items() if k not in ("url", "command")}
-            d["state"] = inst.get(s["id"])
             d["keyReady"] = _has_key(ctx, s["key"]["name"]) if s.get("key") else None
             out.append(d)
         return {"services": out}
