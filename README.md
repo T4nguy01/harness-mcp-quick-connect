@@ -1,10 +1,20 @@
 # MCP quick connect
 
+![MCP quick connect](assets/banner.webp)
+
 A page for Harness Maxxing: pick a service (GitHub, Notion, Linear, Sentry, Figma, Supabase, Stripe, Context7, Hugging Face, local servers...), press **Connect**, and it is added to Claude Code as an MCP server.
+
+![The page in Harness Maxxing](assets/page.webp)
 
 - 13 services, search, categories, English and French.
 - A key is **never typed here**. For GitHub the page checks that `GITHUB_TOKEN` exists in **Settings -> Keys** and registers the header `Authorization: Bearer ${GITHUB_TOKEN}`. Claude Code expands it at each start.
 - Services with a sign-in (Linear, Notion, Sentry...) ask you to sign in in your browser on first use.
+
+## Services
+
+| Need a sign-in | Key from Settings -> Keys | No account |
+|---|---|---|
+| Linear, Notion, Sentry, Figma, Supabase, Stripe | GitHub | Context7, Cloudflare docs, Hugging Face, Filesystem, Fetch, Memory |
 
 ## What it runs and sends
 
