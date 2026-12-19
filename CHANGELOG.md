@@ -10,6 +10,8 @@
 - The page reports when connection states cannot be read, offers Retry, closes the form with Escape, and keeps keyboard focus.
 - Language fallback (`fr-FR` uses `fr`). Logo lookups safe against prototype keys.
 - Unit tests (`test_api.py`).
+- Form: name and folder checked in the page with the same rules as the server, with a message under the field; the button shows progress; cards expose `aria-expanded`.
+- Search redraws only the results, so focus and text composition are kept; the status message is scrolled into view after a connection.
 
 ## 1.0.0 - 2026-12-16
 - First release: 13 services, search, categories, English and French.

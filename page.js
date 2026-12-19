@@ -39,6 +39,8 @@ const MONO = { huggingface:
   ".49-1.898-.473 1.23-2.037 2.16c-1.564.932-1.686 1.178-1.464 1.53s3.675-2.511 4-1.297c.323 " +
   "1.214-3.524 1.567-3.287 2.405.238.839 2.71-1.587 3.216-.642.506.946-3.49 2.056-3.522 2.064" +
   "-1.29.33-4.568 1.028-5.713-.624" };
+// Same rules as api.py (the server checks again).
+const NAME_OK = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/, FOLDER_OK = /^\/[A-Za-z0-9_.\/-]*$/;
 const FALLBACK = { sentry: "bug", github: "git-branch", context7: "book-open", filesystem: "folder-open", fetch: "download", memory: "brain" };
 const T = {
   en: { title: "MCP quick connect", sub: "Connect a service to Claude in two clicks. A key is never typed here: it is read from Settings -> Keys.",
@@ -47,14 +49,14 @@ const T = {
     cancel: "Cancel", name: "Server name", folder: "Folder (absolute path)",
     keyMissing: "This key is not in Settings -> Keys yet. Add it there, then come back.", keys: "Open Settings -> Keys",
     done: "Added. Open a new session to use it.", oauthNote: "On first use, Claude Code asks you to sign in in your browser.",
-    loading: "Loading...", retry: "Retry", statesUnknown: "Connection states could not be read.", empty: "No service matches.", err: "Failed" },
+    loading: "Loading...", connecting: "Connecting...", badName: "Letters, digits, - _ . only; start with a letter or digit.", badFolder: "Absolute path required: letters, digits, - _ . / only.", retry: "Retry", statesUnknown: "Connection states could not be read.", empty: "No service matches.", err: "Failed" },
   fr: { title: "Connexion rapide MCP", sub: "Branchez un service à Claude en deux clics. Une clé n'est jamais saisie ici : elle est lue dans Réglages -> Clés.",
     search: "Chercher un service", all: "Tous", dev: "Code", work: "Travail", docs: "Docs", data: "Données", local: "Sur ce serveur",
     none: "Libre", oauth: "Connexion", key: "Clé", added: "Connecté", connect: "Connecter",
     cancel: "Annuler", name: "Nom du serveur", folder: "Dossier (chemin absolu)",
     keyMissing: "Cette clé n'est pas encore dans Réglages -> Clés. Ajoutez-la, puis revenez.", keys: "Ouvrir Réglages -> Clés",
     done: "Ajouté. Ouvrez une nouvelle session pour l'utiliser.", oauthNote: "Au premier usage, Claude Code vous demande de vous connecter dans le navigateur.",
-    loading: "Chargement...", retry: "Réessayer", statesUnknown: "Les états de connexion n'ont pas pu être lus.", empty: "Aucun service ne correspond.", err: "Échec" },
+    loading: "Chargement...", connecting: "Connexion...", badName: "Lettres, chiffres, - _ . seulement ; commencer par une lettre ou un chiffre.", badFolder: "Chemin absolu requis : lettres, chiffres, - _ . / seulement.", retry: "Réessayer", statesUnknown: "Les états de connexion n'ont pas pu être lus.", empty: "Aucun service ne correspond.", err: "Échec" },
 };
 
 const h = (tag, attrs = {}, ...kids) => {
@@ -72,8 +74,9 @@ export function mount(el, ctx) {
   const L = { ...T.en, ...T[lang] };
   const desc = (s) => s[lang] || s.en;
   const dark = ctx.theme === "dark";
-  const st = { services: [], loading: true, installed: {}, cat: "all", q: "", open: null, busy: false, msg: null, folderError: false, installedError: false, failed: false };
-  let dead = false, focusDialog = false;   // set on unmount: late answers must not draw
+  const st = { services: [], loading: true, installed: {}, cat: "all", q: "", open: null, busy: false, msg: null, invalid: null, installedError: false, failed: false };
+  const box = h("div", { id: "mqc-list" });
+  let dead = false, focusDialog = false, scrollMsg = false;   // set on unmount: late answers must not draw
 
   const logo = (s) => {
     const m = Object.hasOwn(IMG, s.id) ? IMG[s.id] : null;
@@ -121,7 +124,7 @@ export function mount(el, ctx) {
       if (s.folder) body.folder = form.folder;
       await ctx.api("connect", { method: "POST", body });
       st.msg = { text: `${s.label}: ${L.done}${s.auth === "oauth" ? " " + L.oauthNote : ""}` };
-      st.open = null;
+      st.open = null; scrollMsg = true;
       await loadInstalled();
     } catch (e) {
       st.msg = { bad: true, text: (e && e.message) || L.err };
@@ -130,45 +133,61 @@ export function mount(el, ctx) {
   }
 
   function closeDialog() {
-    const id = st.open; st.open = null; st.folderError = false; render();
+    const id = st.open; st.open = null; st.invalid = null; render();
     const card = root.querySelector(`[data-id="${id}"]`); if (card) card.focus();
   }
 
   function dialog(s) {
     const f = { name: s.id, folder: "" };
-    const field = (label, key, invalid) => h("label", { style: "display:grid;gap:4px" }, h("span", { class: "ui-muted" }, label),
-      h("input", { class: "ui-input", name: key, value: f[key], required: "", "aria-invalid": invalid ? "true" : null,
-        oninput: (e) => { f[key] = e.target.value; } }));
+    const field = (label, key, hint, ph) => {
+      const bad = st.invalid === key;
+      return h("label", { style: "display:grid;gap:4px" }, h("span", { class: "ui-muted" }, label),
+        h("input", { class: "ui-input", name: key, value: f[key], required: "", maxlength: "256", autocomplete: "off", spellcheck: "false",
+          placeholder: ph, "aria-invalid": bad ? "true" : null, "aria-describedby": bad ? `mqc-err-${key}` : null,
+          oninput: (e) => { f[key] = e.target.value; } }),
+        bad && h("span", { id: `mqc-err-${key}`, role: "alert", style: "color:var(--danger,#c0392b)" }, hint));
+    };
     const noKey = s.key && s.keyReady === false;
     return h("div", { class: "ui-card", role: "group", "aria-label": s.label, id: "mqc-dialog",
       style: "margin:12px 0;padding:16px;display:grid;gap:12px;max-width:520px", onkeydown: (e) => { if (e.key === "Escape") closeDialog(); } },
       h("div", { style: "display:flex;gap:10px;align-items:center" }, logo(s), h("strong", {}, s.label)),
       h("p", { class: "ui-muted", style: "margin:0" }, desc(s)),
-      field(L.name, "name"),
-      s.folder && field(L.folder, "folder", st.folderError),
+      field(L.name, "name", L.badName),
+      s.folder && field(L.folder, "folder", L.badFolder, "/srv/data"),
       s.auth === "oauth" && h("p", { class: "ui-muted", style: "margin:0" }, L.oauthNote),
       noKey && h("p", { style: "margin:0;color:var(--danger,#c0392b)", role: "alert" }, L.keyMissing),
       h("div", { class: "ui-row", style: "gap:8px;flex-wrap:wrap" },
-        h("button", { class: "ui-btn", disabled: st.busy ? "" : null, onclick: () => {
-          if (s.folder && !f.folder.trim()) { st.folderError = true; focusDialog = true; render(); return; }
-          st.folderError = false; connect(s, f); } }, L.connect),
+        h("button", { class: "ui-btn", disabled: st.busy ? "" : null, "aria-busy": st.busy ? "true" : null, onclick: () => {
+          f.name = f.name.trim(); f.folder = f.folder.trim();
+          st.invalid = !NAME_OK.test(f.name) ? "name" : s.folder && !FOLDER_OK.test(f.folder) ? "folder" : null;
+          if (st.invalid) { focusDialog = true; render(); return; }
+          connect(s, f); } }, st.busy ? L.connecting : L.connect),
         h("button", { class: "ui-btn ui-secondary", onclick: closeDialog }, L.cancel),
         noKey && h("button", { class: "ui-btn ui-outline", onclick: () => ctx.navigate("/settings") }, L.keys)));
   }
 
-  function render() {
+  // Created once: a redraw (states arriving late) must not take the focus from a user who is typing.
+  const search = h("input", { class: "ui-input", type: "search", "aria-label": L.search, placeholder: L.search, value: st.q, style: "flex:1;min-width:180px",
+      oninput: (e) => { st.q = e.target.value; fillList(); } });
+
+  // Results area only: typing in the search box must not rebuild the box itself.
+  function fillList() {
     const q = st.q.trim().toLowerCase();
-    const cats = ["all", "dev", "work", "docs", "data", "local"];
     const list = st.services.filter((s) => (st.cat === "all" || s.cat === st.cat) &&
       (!q || `${s.label} ${desc(s)}`.toLowerCase().includes(q)));
-    const search = h("input", { class: "ui-input", type: "search", "aria-label": L.search, placeholder: L.search, value: st.q, style: "flex:1;min-width:180px",
-      oninput: (e) => { st.q = e.target.value; render(); const i = root.querySelector("input"); i && i.focus(); i && i.setSelectionRange(st.q.length, st.q.length); } });
     const grid = h("div", { style: "display:grid;grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr));gap:12px" },
-      list.map((s) => h("button", { class: "ui-card", "data-id": s.id, style: "text-align:left;padding:14px;display:grid;gap:8px;cursor:pointer;font:inherit;color:inherit",
+      list.map((s) => h("button", { class: "ui-card", "data-id": s.id, "aria-expanded": String(st.open === s.id), "aria-controls": "mqc-dialog", style: "text-align:left;padding:14px;display:grid;gap:8px;cursor:pointer;font:inherit;color:inherit",
         onclick: () => { st.open = s.id; st.msg = null; focusDialog = true; render(); } },
         h("span", { style: "display:flex;gap:10px;align-items:center" }, logo(s), h("strong", {}, s.label),
           h("span", { class: "ui-badge", style: "margin-left:auto" }, st.installed[s.id] ? L.added : L[s.auth])),
         h("span", { class: "ui-muted" }, desc(s)))));
+    const node = st.failed ? h("p", {}, L.err, " ", h("button", { class: "ui-btn ui-secondary ui-sm", onclick: () => { st.loading = true; load(); render(); } }, L.retry))
+      : list.length ? grid : h("p", { class: "ui-muted" }, st.loading ? L.loading : L.empty);
+    box.replaceChildren(node);
+  }
+
+  function render() {
+    const cats = ["all", "dev", "work", "docs", "data", "local"];
     const open = st.services.find((s) => s.id === st.open);
     root.replaceChildren(...[
       h("h1", { class: "ui-h1" }, L.title), h("p", { class: "ui-muted" }, L.sub),
@@ -179,8 +198,9 @@ export function mount(el, ctx) {
         cats.map((c) => h("button", { class: "ui-btn ui-secondary ui-sm", "aria-pressed": String(st.cat === c), style: st.cat === c ? "font-weight:700;outline:2px solid currentColor" : "",
           onclick: () => { st.cat = c; render(); } }, L[c]))),
       open && dialog(open),
-      st.failed ? h("p", {}, L.err, " ", h("button", { class: "ui-btn ui-secondary ui-sm", onclick: () => { st.loading = true; load(); render(); } }, L.retry))
-        : list.length ? grid : h("p", { class: "ui-muted" }, st.loading ? L.loading : L.empty)].filter(Boolean));
+      box].filter(Boolean));
+    fillList();
+    if (scrollMsg) { scrollMsg = false; const m = root.querySelector("[aria-live]"); if (m) m.scrollIntoView({ block: "nearest" }); }
     if (open) {   // a form opened far down a phone page must be seen and typed in
       const dlg = root.querySelector("#mqc-dialog"), first = dlg && dlg.querySelector("input");
       if (dlg) dlg.scrollIntoView({ block: "nearest" });
