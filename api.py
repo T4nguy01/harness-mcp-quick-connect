@@ -5,6 +5,7 @@ written: a service that needs a key gets the header `Name: Bearer ${KEY_NAME}`, 
 Settings -> Keys at each start. This file only checks that the key exists (yes/no).
 """
 import re
+import os
 import subprocess
 
 # id = server name in Claude Code. auth: none | oauth | key. Descriptions: en / fr.
@@ -32,17 +33,18 @@ SERVICES = [
     {"id": "huggingface", "label": "Hugging Face", "cat": "data", "auth": "none", "url": "https://huggingface.co/mcp",
      "en": "Models, datasets and papers.", "fr": "Modèles, jeux de données et articles."},
     {"id": "filesystem", "label": "Filesystem", "cat": "local", "auth": "none", "folder": True,
-     "command": "npx -y @modelcontextprotocol/server-filesystem {folder}",
+     "command": "npx -y @modelcontextprotocol/server-filesystem@2.5.0 {folder}",
      "en": "Read and write files in one folder.", "fr": "Lire et écrire des fichiers dans un dossier."},
-    {"id": "fetch", "label": "Fetch", "cat": "local", "auth": "none", "command": "uvx mcp-server-fetch",
+    {"id": "fetch", "label": "Fetch", "cat": "local", "auth": "none", "command": "uvx mcp-server-fetch==2026.11.11",
      "en": "Read a web page as text.", "fr": "Lire une page web en texte."},
     {"id": "memory", "label": "Memory", "cat": "local", "auth": "none",
-     "command": "npx -y @modelcontextprotocol/server-memory",
+     "command": "npx -y @modelcontextprotocol/server-memory@2.2.4",
      "en": "A small knowledge graph kept between sessions.", "fr": "Un petit graphe de connaissances gardé entre les sessions."},
 ]
 BY_ID = {s["id"]: s for s in SERVICES}
-NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
-KEY = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+FOLDER = re.compile(r"^/[A-Za-z0-9_./-]*$")
+FORBIDDEN = ("/", "/var/lib/claude-maxxing")
 
 
 def _maxxing(*args):
@@ -84,22 +86,25 @@ def handle(ctx, method, path, query, body):
             return 404, {"error": "unknown_service", "message": "Unknown service"}
         name = str(b.get("name") or s["id"])
         if not NAME.match(name):
-            return 400, {"error": "bad_name", "message": "Name: letters, digits, - _ ."}
+            return 400, {"error": "bad_name", "message": "Name: starts with a letter or digit, then letters, digits, - _ ."}
         args = [name]
         if s.get("command"):
             cmd = s["command"]
             if s.get("folder"):
                 folder = str(b.get("folder", "")).strip()
-                if not folder.startswith("/") or any(c in folder for c in "\n\r\0 ;|&$`'\"<>"):
-                    return 400, {"error": "bad_folder", "message": "Give an absolute folder path without spaces"}
+                if not FOLDER.match(folder) or folder.startswith("/-"):
+                    return 400, {"error": "bad_folder", "message": "Give an absolute folder path (letters, digits, - _ . /)"}
+                real = os.path.realpath(folder)
+                if not os.path.isdir(real) or real in FORBIDDEN or real.startswith("/var/lib/claude-maxxing/") \
+                        or not FOLDER.match(real):
+                    return 400, {"error": "bad_folder", "message": "This folder is not allowed or does not exist"}
+                folder = real
                 cmd = cmd.replace("{folder}", folder)
             args += ["--command", cmd]
         else:
             args.append(s["url"])
             if s.get("key"):
-                key = str(b.get("key") or s["key"]["name"])
-                if not KEY.match(key):
-                    return 400, {"error": "bad_key", "message": "Key name: capitals, digits, _"}
+                key = s["key"]["name"]  # only the key of the catalogue, never one typed by the caller
                 if not _has_key(ctx, key):
                     return 400, {"error": "no_key", "message": f"Add the key {key} in Settings -> Keys first"}
                 # the reference, never the value: expanded at each start

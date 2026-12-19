@@ -103,7 +103,6 @@ export function mount(el, ctx) {
     try {
       const body = { id: s.id, name: form.name };
       if (s.folder) body.folder = form.folder;
-      if (s.key) body.key = form.key;
       await ctx.api("connect", { method: "POST", body });
       st.msg = { text: `${s.label}: ${L.done}${s.auth === "oauth" ? " " + L.oauthNote : ""}` };
       st.open = null;
@@ -124,7 +123,6 @@ export function mount(el, ctx) {
       h("p", { class: "ui-muted", style: "margin:0" }, s[ctx.lang] || s.en),
       field(L.name, "name"),
       s.folder && field(L.folder, "folder"),
-      s.key && field(L.keyName, "key"),
       s.auth === "oauth" && h("p", { class: "ui-muted", style: "margin:0" }, L.oauthNote),
       noKey && h("p", { style: "margin:0;color:var(--danger,#c0392b)" }, L.keyMissing),
       h("div", { class: "ui-row", style: "gap:8px;flex-wrap:wrap" },
