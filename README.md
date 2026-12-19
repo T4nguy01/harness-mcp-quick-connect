@@ -37,6 +37,6 @@ Code: MIT (see LICENSE). Logos: [selfh.st/icons](https://github.com/selfhst/icon
 ## Security notes
 
 - The local servers (Filesystem, Fetch, Memory) are pinned to one version (`server-filesystem@2.5.0`, `server-memory@2.2.4`, `mcp-server-fetch==2026.11.11`). They are downloaded with `npx` or `uvx` and **run as the user of the Harness server (root on a standard install) at the start of each session**. Read what you connect.
-- Filesystem: the folder is resolved with `realpath`; `/` and `/var/lib/claude-maxxing` are refused; only letters, digits, `- _ . /` are allowed.
+- Filesystem: the folder is resolved with `realpath`; `/` and everything under `/var/lib` (where Harness keeps its data) are refused; only letters, digits, `- _ . /` are allowed.
 - The server name starts with a letter or digit. The key is always the one of the catalogue and cannot be typed.
 

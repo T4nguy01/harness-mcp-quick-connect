@@ -44,7 +44,7 @@ SERVICES = [
 BY_ID = {s["id"]: s for s in SERVICES}
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 FOLDER = re.compile(r"^/[A-Za-z0-9_./-]*$")
-FORBIDDEN = ("/", "/var/lib/claude-maxxing")
+FORBIDDEN = ("/", "/var/lib")
 
 
 def _maxxing(*args):
@@ -95,7 +95,7 @@ def handle(ctx, method, path, query, body):
                 if not FOLDER.match(folder) or folder.startswith("/-"):
                     return 400, {"error": "bad_folder", "message": "Give an absolute folder path (letters, digits, - _ . /)"}
                 real = os.path.realpath(folder)
-                if not os.path.isdir(real) or real in FORBIDDEN or real.startswith("/var/lib/claude-maxxing/") \
+                if not os.path.isdir(real) or real in FORBIDDEN or real.startswith("/var/lib/") \
                         or not FOLDER.match(real):
                     return 400, {"error": "bad_folder", "message": "This folder is not allowed or does not exist"}
                 folder = real
