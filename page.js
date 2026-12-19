@@ -41,24 +41,27 @@ const MONO = { huggingface:
   "-1.29.33-4.568 1.028-5.713-.624" };
 // Same rules as api.py (the server checks again).
 const NAME_OK = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/, FOLDER_OK = /^\/[A-Za-z0-9_.\/-]*$/;
+const FAILED = new Set();   // logo links that failed once: not asked again at each redraw
+const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const FALLBACK = { sentry: "bug", github: "git-branch", context7: "book-open", filesystem: "folder-open", fetch: "download", memory: "brain" };
 const T = {
-  en: { title: "MCP quick connect", sub: "Connect a service to Claude in two clicks. A key is never typed here: it is read from Settings -> Keys.",
+  en: { title: "MCP quick connect", sub: "Connect a service to Claude in two clicks. A key is never typed here: it is read from Settings › Keys.",
     search: "Search a service", all: "All", dev: "Code", work: "Work", docs: "Docs", data: "Data", local: "On this server",
     none: "Open", oauth: "Sign-in", key: "Key", added: "Connected", connect: "Connect",
     cancel: "Cancel", name: "Server name", folder: "Folder (absolute path)",
-    keyMissing: "This key is not in Settings -> Keys yet. Add it there, then come back.", keys: "Open Settings -> Keys",
+    keyMissing: (n) => `The key ${n} is not in Settings › Keys yet. Add it there, then come back.`, results: "services", used: "This name is already used by a connected server. Pick another name.", clear: "Clear filters", failTitle: "Catalogue unavailable", failHelp: "Check that the server answers, then retry.", keys: "Open keys",
     done: "Added. Open a new session to use it.", oauthNote: "On first use, Claude Code asks you to sign in in your browser.",
-    loading: "Loading...", connecting: "Connecting...", badName: "Letters, digits, - _ . only; start with a letter or digit.", badFolder: "Absolute path required: letters, digits, - _ . / only.", retry: "Retry", statesUnknown: "Connection states could not be read.", empty: "No service matches.", err: "Failed" },
-  fr: { title: "Connexion rapide MCP", sub: "Branchez un service à Claude en deux clics. Une clé n'est jamais saisie ici : elle est lue dans Réglages -> Clés.",
+    loading: "Loading…", connecting: "Connecting…", badName: "Letters, digits, - _ . only; start with a letter or digit.", badFolder: "Absolute path required: letters, digits, - _ . / only.", retry: "Retry", statesUnknown: "Connection states could not be read.", empty: "No service matches.", err: "Failed" },
+  fr: { title: "Connexion rapide MCP", sub: "Branchez un service à Claude en deux clics. Une clé n'est jamais saisie ici : elle est lue dans Réglages › Clés.",
     search: "Chercher un service", all: "Tous", dev: "Code", work: "Travail", docs: "Docs", data: "Données", local: "Sur ce serveur",
     none: "Libre", oauth: "Connexion", key: "Clé", added: "Connecté", connect: "Connecter",
     cancel: "Annuler", name: "Nom du serveur", folder: "Dossier (chemin absolu)",
-    keyMissing: "Cette clé n'est pas encore dans Réglages -> Clés. Ajoutez-la, puis revenez.", keys: "Ouvrir Réglages -> Clés",
+    keyMissing: (n) => `La clé ${n} n'est pas encore dans Réglages › Clés. Ajoutez-la, puis revenez.`, results: "services", used: "Ce nom est déjà utilisé par un serveur connecté. Choisissez-en un autre.", clear: "Effacer les filtres", failTitle: "Catalogue indisponible", failHelp: "Vérifiez que le serveur répond, puis réessayez.", keys: "Ouvrir les clés",
     done: "Ajouté. Ouvrez une nouvelle session pour l'utiliser.", oauthNote: "Au premier usage, Claude Code vous demande de vous connecter dans le navigateur.",
-    loading: "Chargement...", connecting: "Connexion...", badName: "Lettres, chiffres, - _ . seulement ; commencer par une lettre ou un chiffre.", badFolder: "Chemin absolu requis : lettres, chiffres, - _ . / seulement.", retry: "Réessayer", statesUnknown: "Les états de connexion n'ont pas pu être lus.", empty: "Aucun service ne correspond.", err: "Échec" },
+    loading: "Chargement…", connecting: "Connexion…", badName: "Lettres, chiffres, - _ . seulement ; commencer par une lettre ou un chiffre.", badFolder: "Chemin absolu requis : lettres, chiffres, - _ . / seulement.", retry: "Réessayer", statesUnknown: "Les états de connexion n'ont pas pu être lus.", empty: "Aucun service ne correspond.", err: "Échec" },
 };
 
+const GRID = "display:grid;grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr));gap:12px";
 const h = (tag, attrs = {}, ...kids) => {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -73,37 +76,67 @@ export function mount(el, ctx) {
   const lang = String(ctx.lang || "en").split("-")[0];
   const L = { ...T.en, ...T[lang] };
   const desc = (s) => s[lang] || s.en;
-  const dark = ctx.theme === "dark";
-  const st = { services: [], loading: true, installed: {}, cat: "all", q: "", open: null, busy: false, msg: null, invalid: null, installedError: false, failed: false };
-  const box = h("div", { id: "mqc-list" });
-  let dead = false, focusDialog = false, scrollMsg = false;   // set on unmount: late answers must not draw
+  const isDark = () => ctx.theme === "dark";   // read at each logo: the theme can change while the page is open
+  const st = { services: [], loading: true, installed: {}, cat: "all", q: "", open: null, form: null, busy: false, msg: null,
+    invalid: null, failed: false, installedError: false };
+  let dead = false, focusDialog = false, scrollMsg = false, loadingNow = false, dlgKey = "", dlgBtn = null;   // dead: set on unmount, late answers must not draw
+  const CATS = ["all", "dev", "work", "docs", "data", "local"];
+  const iconStyle = "width:22px;height:22px";
 
   const logo = (s) => {
-    const m = Object.hasOwn(IMG, s.id) ? IMG[s.id] : null;
-    const fb = () => ctx.icon(Object.hasOwn(FALLBACK, s.id) ? FALLBACK[s.id] : "plug");
+    const m = has(IMG, s.id) ? IMG[s.id] : null;
+    const fb = () => { const i = ctx.icon(has(FALLBACK, s.id) ? FALLBACK[s.id] : "plug"); i.style.cssText = iconStyle; i.setAttribute("aria-hidden", "true"); return i; };
     const box = h("span", { style: "display:inline-flex;width:28px;height:28px;align-items:center;justify-content:center;flex:none" });
-    if (Object.hasOwn(MONO, s.id)) {
+    if (has(MONO, s.id)) {
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
       const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
       svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("fill", "currentColor"); svg.setAttribute("aria-hidden", "true");
       svg.style.cssText = "width:24px;height:24px"; p.setAttribute("d", MONO[s.id]); svg.append(p); box.append(svg); return box;
     }
-    if (!m) { const i = fb(); i.style.cssText = "width:22px;height:22px"; box.append(i); return box; }
-    const img = h("img", { src: `${CDN}${(dark && m[1]) || m[0]}.svg`, alt: "", loading: "lazy", referrerpolicy: "no-referrer", style: "width:26px;height:26px" });
-    img.addEventListener("error", () => { const i = fb(); i.style.cssText = "width:22px;height:22px"; img.replaceWith(i); });
+    const url = m && `${CDN}${(isDark() && m[1]) || m[0]}.svg`;
+    if (!m || FAILED.has(url)) { box.append(fb()); return box; }
+    const img = h("img", { src: url, alt: "", loading: "lazy", referrerpolicy: "no-referrer", style: "width:26px;height:26px" });
+    img.addEventListener("error", () => { FAILED.add(url); img.replaceWith(fb()); });
     box.append(img);
     return box;
   };
 
+  // Fixed shell, built once: a redraw never destroys the search box, the filters or the live regions, so keyboard focus,
+  // typed text and screen-reader announcements survive late answers from the server.
   const root = h("div", { class: "ui-page", style: "max-width:1000px" });
+  const status = h("p", { role: "status", "aria-live": "polite", hidden: "", style: "margin:8px 0" });
+  const alertBox = h("p", { role: "alert", hidden: "", style: "margin:8px 0;color:var(--danger,#c0392b)" });
+  const states = h("p", { class: "ui-muted", hidden: "", style: "margin:0" });
+  const count = h("p", { class: "ui-muted", role: "status", style: "margin:0 0 8px" });
+  const dlgBox = h("div");
+  const box = h("div", { id: "mqc-list" });
+  const search = h("input", { class: "ui-input", type: "search", "aria-label": L.search, placeholder: L.search, value: st.q, style: "flex:1 1 220px",
+    oninput: (e) => { st.q = e.target.value; fillList(); } });
+  const catBtns = CATS.map((c) => h("button", { type: "button", "data-cat": c, style: "min-height:28px",
+    onclick: () => { st.cat = c; syncCats(); fillList(); } }, L[c]));
+  const syncCats = () => catBtns.forEach((b) => {
+    const on = b.dataset.cat === st.cat;
+    b.className = "ui-btn ui-sm" + (on ? "" : " ui-secondary"); b.setAttribute("aria-pressed", String(on));
+  });
+  root.append(h("h1", { class: "ui-h1" }, L.title), h("p", { class: "ui-muted" }, L.sub), status, alertBox, states,
+    h("div", { class: "ui-row", style: "gap:8px;flex-wrap:wrap;margin:12px 0" }, search,
+      h("div", { role: "group", "aria-label": L.title, class: "ui-row", style: "gap:8px;flex-wrap:wrap" }, ...catBtns)),
+    count, dlgBox, box);
   el.replaceChildren(root);
 
+  const show = (node, text) => { node.textContent = text || ""; node.hidden = !text; };
+
   async function load() {
-    if (!st.services.length) {
-      try { st.services = (await ctx.api("services")).services; st.failed = false; } catch (e) { st.failed = true; }
-      st.loading = false; if (dead) return; render();
-    }
-    await loadInstalled();
+    if (loadingNow) return;
+    loadingNow = true;
+    try {
+      if (!st.services.length) {
+        try { st.services = (await ctx.api("services")).services; st.failed = false; } catch (e) { st.failed = true; }
+        st.loading = false; if (dead) return; render();
+        if (st.failed) return;
+      }
+      await loadInstalled();
+    } finally { loadingNow = false; }
   }
 
   // Connection states: slow (about 10 s on a Raspberry Pi), so asked after the catalogue is drawn.
@@ -115,101 +148,137 @@ export function mount(el, ctx) {
     if (!dead) render();
   }
 
+  function syncBusy() {
+    if (!dlgBtn) return;
+    dlgBtn.textContent = st.busy ? L.connecting : L.connect;
+    dlgBtn.setAttribute("aria-disabled", st.busy ? "true" : "false");
+  }
+
   // POST connect {id, name, folder?}. The key is never sent: the server uses the one of the catalogue.
   async function connect(s, form) {
     if (st.busy) return;
-    st.busy = true; st.msg = null; render();
+    st.busy = true; st.msg = null; syncBusy(); renderMsg();
     try {
       const body = { id: s.id, name: form.name };
       if (s.folder) body.folder = form.folder;
       await ctx.api("connect", { method: "POST", body });
+      if (dead) return;
+      st.installed = { ...st.installed, [form.name]: "connected" };   // shown at once; the slow list confirms it below
       st.msg = { text: `${s.label}: ${L.done}${s.auth === "oauth" ? " " + L.oauthNote : ""}` };
-      st.open = null; scrollMsg = true;
-      await loadInstalled();
+      scrollMsg = true;
+      if (st.open === s.id) closeDialog(); else render();
+      loadInstalled();
     } catch (e) {
-      st.msg = { bad: true, text: (e && e.message) || L.err };
+      if (dead) return;
+      st.msg = { bad: true, text: (e && e.message) || L.err }; scrollMsg = true; renderMsg();
     }
-    st.busy = false; if (!dead) render();
+    st.busy = false; syncBusy();
+  }
+
+  function openCard(s) {
+    st.open = s.id; st.form = { name: s.id, folder: "" }; st.msg = null; st.invalid = null; focusDialog = true; render();
   }
 
   function closeDialog() {
-    const id = st.open; st.open = null; st.invalid = null; render();
-    const card = root.querySelector(`[data-id="${id}"]`); if (card) card.focus();
+    const id = st.open; st.open = null; st.form = null; st.invalid = null; render();
+    const card = id && root.querySelector(`[data-id="${id}"]`); if (card && !scrollMsg) card.focus();
   }
 
   function dialog(s) {
-    const f = { name: s.id, folder: "" };
+    const f = st.form, noKey = !!(s.key && s.keyReady === false);
+    const used = h("span", { class: "ui-muted", role: "status", hidden: "" });
+    const checkUsed = () => show(used, has(st.installed, f.name.trim()) ? L.used : "");
     const field = (label, key, hint, ph) => {
       const bad = st.invalid === key;
       return h("label", { style: "display:grid;gap:4px" }, h("span", { class: "ui-muted" }, label),
         h("input", { class: "ui-input", name: key, value: f[key], required: "", maxlength: "256", autocomplete: "off", spellcheck: "false",
           placeholder: ph, "aria-invalid": bad ? "true" : null, "aria-describedby": bad ? `mqc-err-${key}` : null,
-          oninput: (e) => { f[key] = e.target.value; } }),
-        bad && h("span", { id: `mqc-err-${key}`, role: "alert", style: "color:var(--danger,#c0392b)" }, hint));
+          oninput: (e) => { f[key] = e.target.value; if (key === "name") checkUsed(); } }),
+        bad && h("span", { id: `mqc-err-${key}`, role: "alert", style: "color:var(--danger,#c0392b)" }, hint),
+        key === "name" && used);
     };
-    const noKey = s.key && s.keyReady === false;
-    return h("div", { class: "ui-card", role: "group", "aria-label": s.label, id: "mqc-dialog",
-      style: "margin:12px 0;padding:16px;display:grid;gap:12px;max-width:520px", onkeydown: (e) => { if (e.key === "Escape") closeDialog(); } },
+    const submit = () => {
+      if (st.busy || noKey) return;
+      f.name = f.name.trim(); f.folder = f.folder.trim();
+      st.invalid = !NAME_OK.test(f.name) ? "name" : s.folder && !FOLDER_OK.test(f.folder) ? "folder" : null;
+      if (st.invalid) { focusDialog = true; render(); return; }
+      connect(s, f);
+    };
+    dlgBtn = h("button", { type: "submit", class: "ui-btn", "aria-disabled": noKey ? "true" : "false" }, L.connect);
+    const node = h("form", { class: "ui-card", id: "mqc-dialog", novalidate: "", "aria-label": s.label,
+      style: "margin:12px 0;padding:16px;display:grid;gap:12px;max-width:520px",
+      onkeydown: (e) => { if (e.key === "Escape") closeDialog(); }, onsubmit: (e) => { e.preventDefault(); submit(); } },
       h("div", { style: "display:flex;gap:10px;align-items:center" }, logo(s), h("strong", {}, s.label)),
       h("p", { class: "ui-muted", style: "margin:0" }, desc(s)),
       field(L.name, "name", L.badName),
       s.folder && field(L.folder, "folder", L.badFolder, "/srv/data"),
       s.auth === "oauth" && h("p", { class: "ui-muted", style: "margin:0" }, L.oauthNote),
-      noKey && h("p", { style: "margin:0;color:var(--danger,#c0392b)", role: "alert" }, L.keyMissing),
-      h("div", { class: "ui-row", style: "gap:8px;flex-wrap:wrap" },
-        h("button", { class: "ui-btn", disabled: st.busy ? "" : null, "aria-busy": st.busy ? "true" : null, onclick: () => {
-          f.name = f.name.trim(); f.folder = f.folder.trim();
-          st.invalid = !NAME_OK.test(f.name) ? "name" : s.folder && !FOLDER_OK.test(f.folder) ? "folder" : null;
-          if (st.invalid) { focusDialog = true; render(); return; }
-          connect(s, f); } }, st.busy ? L.connecting : L.connect),
-        h("button", { class: "ui-btn ui-secondary", onclick: closeDialog }, L.cancel),
-        noKey && h("button", { class: "ui-btn ui-outline", onclick: () => ctx.navigate("/settings") }, L.keys)));
+      noKey && h("p", { style: "margin:0;color:var(--danger,#c0392b)", role: "alert" }, L.keyMissing(s.key.name)),
+      h("div", { class: "ui-row", style: "gap:8px;flex-wrap:wrap" }, dlgBtn,
+        h("button", { type: "button", class: "ui-btn ui-secondary", onclick: closeDialog }, L.cancel),
+        noKey && h("button", { type: "button", class: "ui-btn ui-outline", onclick: () => ctx.navigate("/settings") }, L.keys)));
+    checkUsed(); syncBusy();
+    return node;
   }
 
-  // Created once: a redraw (states arriving late) must not take the focus from a user who is typing.
-  const search = h("input", { class: "ui-input", type: "search", "aria-label": L.search, placeholder: L.search, value: st.q, style: "flex:1;min-width:180px",
-      oninput: (e) => { st.q = e.target.value; fillList(); } });
+  function skeleton() {
+    const bar = (w) => h("span", { style: `display:block;height:12px;width:${w};border-radius:6px;background:currentColor;opacity:.12` });
+    return h("div", { "aria-hidden": "true", style: GRID },
+      Array.from({ length: 6 }, () => h("div", { class: "ui-card", style: "padding:14px;display:grid;gap:10px" }, bar("55%"), bar("90%"), bar("70%"))));
+  }
 
-  // Results area only: typing in the search box must not rebuild the box itself.
+  // Results area only: typing in the search box must not rebuild anything else.
   function fillList() {
     const q = st.q.trim().toLowerCase();
     const list = st.services.filter((s) => (st.cat === "all" || s.cat === st.cat) &&
       (!q || `${s.label} ${desc(s)}`.toLowerCase().includes(q)));
-    const grid = h("div", { style: "display:grid;grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr));gap:12px" },
-      list.map((s) => h("button", { class: "ui-card", "data-id": s.id, "aria-expanded": String(st.open === s.id), "aria-controls": "mqc-dialog", style: "text-align:left;padding:14px;display:grid;gap:8px;cursor:pointer;font:inherit;color:inherit",
-        onclick: () => { st.open = s.id; st.msg = null; focusDialog = true; render(); } },
+    box.setAttribute("aria-busy", String(st.loading));
+    let node;
+    if (st.failed) {
+      node = h("div", { class: "ui-card", role: "alert", style: "padding:16px;display:grid;gap:8px;max-width:520px" },
+        h("strong", {}, L.failTitle), h("span", { class: "ui-muted" }, L.failHelp),
+        h("div", {}, h("button", { type: "button", class: "ui-btn ui-secondary ui-sm", style: "min-height:28px", onclick: () => {
+          st.failed = false; st.loading = true; fillList(); load(); } }, L.retry)));
+    } else if (st.loading) node = skeleton();
+    else if (!list.length) {
+      node = h("div", {}, h("p", { class: "ui-muted" }, L.empty),
+        (q || st.cat !== "all") && h("button", { type: "button", class: "ui-btn ui-secondary ui-sm", style: "min-height:28px", onclick: () => {
+          st.q = ""; st.cat = "all"; search.value = ""; syncCats(); fillList(); } }, L.clear));
+    } else {
+      node = h("div", { style: GRID }, list.map((s) => h("button", { type: "button", class: "ui-card", "data-id": s.id, "aria-expanded": String(st.open === s.id),
+        "aria-controls": st.open === s.id ? "mqc-dialog" : null, style: "text-align:left;padding:14px;display:grid;gap:8px;cursor:pointer;font:inherit;color:inherit",
+        onclick: () => openCard(s) },
         h("span", { style: "display:flex;gap:10px;align-items:center" }, logo(s), h("strong", {}, s.label),
           h("span", { class: "ui-badge", style: "margin-left:auto" }, st.installed[s.id] ? L.added : L[s.auth])),
         h("span", { class: "ui-muted" }, desc(s)))));
-    const node = st.failed ? h("p", {}, L.err, " ", h("button", { class: "ui-btn ui-secondary ui-sm", onclick: () => { st.loading = true; load(); render(); } }, L.retry))
-      : list.length ? grid : h("p", { class: "ui-muted" }, st.loading ? L.loading : L.empty);
+    }
     box.replaceChildren(node);
+    count.textContent = !st.loading && !st.failed && list.length ? `${list.length} ${list.length === 1 ? L.results.replace(/s$/, "") : L.results}` : "";
+  }
+
+  function renderMsg() {
+    show(status, st.msg && !st.msg.bad ? st.msg.text : "");
+    show(alertBox, st.msg && st.msg.bad ? st.msg.text : "");
+    show(states, st.installedError ? L.statesUnknown : "");
   }
 
   function render() {
-    const cats = ["all", "dev", "work", "docs", "data", "local"];
-    const open = st.services.find((s) => s.id === st.open);
-    root.replaceChildren(...[
-      h("h1", { class: "ui-h1" }, L.title), h("p", { class: "ui-muted" }, L.sub),
-      h("p", { role: st.msg && st.msg.bad ? "alert" : "status", "aria-live": "polite", style: `margin:8px 0;${st.msg && st.msg.bad ? "color:var(--danger,#c0392b)" : ""}` },
-        st.msg ? st.msg.text : null),
-      st.installedError && h("p", { class: "ui-muted", style: "margin:0" }, L.statesUnknown),
-      h("div", { class: "ui-row", style: "gap:8px;flex-wrap:wrap;margin:12px 0" }, search,
-        cats.map((c) => h("button", { class: "ui-btn ui-secondary ui-sm", "aria-pressed": String(st.cat === c), style: st.cat === c ? "font-weight:700;outline:2px solid currentColor" : "",
-          onclick: () => { st.cat = c; render(); } }, L[c]))),
-      open && dialog(open),
-      box].filter(Boolean));
+    renderMsg();
+    const s = st.services.find((x) => x.id === st.open);
+    // The form is rebuilt only when it opens, closes or shows another error: a late answer must not erase what is typed.
+    const key = s ? `${s.id}|${st.invalid}` : "";
+    if (key !== dlgKey) { dlgKey = key; dlgBox.replaceChildren(...(s ? [dialog(s)] : [])); if (!s) dlgBtn = null; }
     fillList();
-    if (scrollMsg) { scrollMsg = false; const m = root.querySelector("[aria-live]"); if (m) m.scrollIntoView({ block: "nearest" }); }
-    if (open) {   // a form opened far down a phone page must be seen and typed in
-      const dlg = root.querySelector("#mqc-dialog"), first = dlg && dlg.querySelector("input");
-      if (dlg) dlg.scrollIntoView({ block: "nearest" });
+    if (scrollMsg) { scrollMsg = false; const m = st.msg && st.msg.bad ? alertBox : status; m.scrollIntoView({ block: "nearest" }); }
+    if (s) {   // a form opened far down a phone page must be seen and typed in
+      const dlg = dlgBox.firstChild, first = dlg && dlg.querySelector("input");
       const bad = dlg && dlg.querySelector("[aria-invalid]");
-      if (focusDialog && (bad || first)) (bad || first).focus();
+      if (focusDialog) { dlg.scrollIntoView({ block: "nearest" }); (bad || first).focus(); }
       focusDialog = false;
     }
   }
 
+  syncCats();
   render();
   load();
   return () => { dead = true; };

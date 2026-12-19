@@ -11,6 +11,7 @@
 - Language fallback (`fr-FR` uses `fr`). Logo lookups safe against prototype keys.
 - Unit tests (`test_api.py`).
 - Form: name and folder checked in the page with the same rules as the server, with a message under the field; the button shows progress; cards expose `aria-expanded`.
+- Fixed page shell (search, filters, live regions built once): focus, typed text and form values survive late answers; the form is a real `<form>` (Enter submits, Escape closes); the button stays focusable while busy; success shows at once (the slow list is refreshed in the background); a name already connected is flagged; loading skeleton, result count, clear-filters button, clearer error card; missing key named in the message; failed logo links are not asked again; no `Object.hasOwn` (older Safari); French typography.
 - Search redraws only the results, so focus and text composition are kept; the status message is scrolled into view after a connection.
 
 ## 1.0.0 - 2026-12-16
