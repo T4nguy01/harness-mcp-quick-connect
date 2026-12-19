@@ -3,6 +3,6 @@
   "name": {"en": "MCP quick connect", "fr": "Connexion rapide MCP"},
   "type": "page",
   "icon": "plug",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "api": 1
 }

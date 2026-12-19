@@ -4,7 +4,7 @@
 
 A page for Harness Maxxing: pick a service (GitHub, Notion, Linear, Sentry, Figma, Supabase, Stripe, Context7, Hugging Face, local servers...), press **Connect**, and it is added to Claude Code as an MCP server.
 
-![The page in Harness Maxxing](assets/page.webp)
+![Preview of the page](assets/page.webp)
 
 - 13 services, search, categories, English and French.
 - A key is **never typed here**. For GitHub the page checks that `GITHUB_TOKEN` exists in **Settings -> Keys** and registers the header `Authorization: Bearer ${GITHUB_TOKEN}`. Claude Code expands it at each start.
@@ -12,9 +12,14 @@ A page for Harness Maxxing: pick a service (GitHub, Notion, Linear, Sentry, Figm
 
 ## Services
 
-| Need a sign-in | Key from Settings -> Keys | No account |
-|---|---|---|
-| Linear, Notion, Sentry, Figma, Supabase, Stripe | GitHub | Context7, Cloudflare docs, Hugging Face, Filesystem, Fetch, Memory |
+- **Sign-in in the browser** (first use): Linear, Notion, Sentry, Figma, Supabase, Stripe.
+- **Key from Settings -> Keys**: GitHub (`GITHUB_TOKEN`).
+- **Open** (no account needed for public use; private Hugging Face content needs a token): Context7, Cloudflare docs, Hugging Face.
+- **Local, on this server**: Filesystem, Fetch, Memory.
+
+## Requirements
+
+Harness Maxxing with the `maxxing` command; `npx` (Node) for Filesystem and Memory; `uvx` for Fetch. Reading the connection states takes about 10 s on a Raspberry Pi: the catalogue is shown first.
 
 ## What it runs and sends
 
@@ -32,11 +37,14 @@ Delete the folder and Rescan. Servers already added stay: remove them with `maxx
 
 ## Credits and licences
 
-Code: MIT (see LICENSE). Logos: [selfh.st/icons](https://github.com/selfhst/icons) (CC BY 4.0) and [Simple Icons](https://simpleicons.org) (CC0). The marks belong to their owners. The catalogue addresses are kept by hand: if one changes, open an issue.
+Code: MIT (see LICENSE). Logos: [selfh.st/icons](https://github.com/selfhst/icons) by the selfh.st contributors, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), loaded unmodified from jsDelivr (commit `0932d7275c8f`). Hugging Face: [Simple Icons](https://simpleicons.org), [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), path inlined in `page.js`. The marks belong to their owners. The catalogue addresses are kept by hand: if one changes, open an issue.
 
 ## Security notes
 
 - The local servers (Filesystem, Fetch, Memory) are pinned to one version (`server-filesystem@2.5.0`, `server-memory@2.2.4`, `mcp-server-fetch==2026.11.11`). They are downloaded with `npx` or `uvx` and **run as the user of the Harness server (root on a standard install) at the start of each session**. Read what you connect.
-- Filesystem: the folder is resolved with `realpath`; `/` and everything under `/var/lib` (where Harness keeps its data) are refused; only letters, digits, `- _ . /` are allowed.
+- Filesystem: the folder is resolved with `realpath`; `/` and the trees `/var/lib` (where Harness keeps its data), `/etc`, `/proc`, `/sys`, `/dev`, `/boot` and any hidden folder (name starting with a dot) are refused. Any other folder is allowed, `/root` included: choose a narrow one; only letters, digits, `- _ . /` are allowed.
 - The server name starts with a letter or digit. The key is always the one of the catalogue and cannot be typed.
 
+## Contributing
+
+Issues and pull requests are welcome. To add a service: add an entry to `SERVICES` in `api.py` (id, label, cat, auth, url or command, en, fr) and a logo mapping in `page.js`. Pin the version of every local command. Run the tests with `python3 -I -B -m unittest` in this folder.

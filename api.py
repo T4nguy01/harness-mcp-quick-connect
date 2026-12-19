@@ -4,9 +4,10 @@ Nothing is written in a file by this extension: a server is added with `maxxing 
 written: a service that needs a key gets the header `Name: Bearer ${KEY_NAME}`, which Claude Code expands from
 Settings -> Keys at each start. This file only checks that the key exists (yes/no).
 """
-import re
 import os
+import re
 import subprocess
+from typing import Any
 
 # id = server name in Claude Code. auth: none | oauth | key. Descriptions: en / fr.
 SERVICES = [
@@ -41,76 +42,112 @@ SERVICES = [
      "command": "npx -y @modelcontextprotocol/server-memory@2.2.4",
      "en": "A small knowledge graph kept between sessions.", "fr": "Un petit graphe de connaissances gardé entre les sessions."},
 ]
-BY_ID = {s["id"]: s for s in SERVICES}
-NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-FOLDER = re.compile(r"^/[A-Za-z0-9_./-]*$")
-FORBIDDEN = ("/", "/var/lib")
+BY_ID = {svc["id"]: svc for svc in SERVICES}
+
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")   # server name: no leading "-", so never read as an option
+FOLDER = re.compile(r"/[A-Za-z0-9_./-]*")               # strict: the folder goes into one --command string
+# Filesystem folders that are never offered to a model (checked after realpath). Hidden folders are refused too.
+FORBIDDEN_EXACT = ("/",)
+FORBIDDEN_TREES = ("/var/lib", "/etc", "/proc", "/sys", "/dev", "/boot")
+TIMEOUT = 25        # seconds; the worker limit is 30
+MAX_ERROR = 300     # characters of `maxxing` output given back to the page
 
 
-def _maxxing(*args):
-    r = subprocess.run(["maxxing", "mcp", *args], capture_output=True, text=True, timeout=28)
+
+def _error(status: int, code: str, message: str) -> tuple:
+    return status, {"error": code, "message": message}
+
+
+def _maxxing(*args: str) -> tuple[int, str]:
+    """Run `maxxing mcp <args>`: (exit code, output). Never raises: a timeout is code 124."""
+    try:
+        r = subprocess.run(["maxxing", "mcp", *args], capture_output=True, text=True, timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return 124, "maxxing mcp timed out"
+    except OSError as e:
+        return 127, f"maxxing is not available: {type(e).__name__}"
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
-def _installed():
+def _installed() -> dict[str, Any]:
+    """Servers known to Claude Code: {"installed": {name: state}, "error": None or text}."""
     code, out = _maxxing("list")
-    res = {}
-    for line in out.splitlines() if code == 0 else []:
-        p = line.split()
-        if len(p) >= 3:
-            res[p[0]] = p[2]  # name -> state
-    return res
+    servers: dict[str, str] = {}
+    if code == 0:
+        for line in out.splitlines():
+            cols = line.split()
+            if len(cols) >= 3 and NAME.fullmatch(cols[0]):
+                servers[cols[0]] = cols[2]   # name -> state
+    return {"installed": servers, "error": None if code == 0 else out[-MAX_ERROR:]}
 
 
-def _has_key(ctx, name):
+def _has_key(ctx: dict, name: str) -> bool:
+    """True when the key exists in Settings -> Keys. The value is never kept."""
     try:
         return bool(ctx["secret"](name))
-    except Exception:
+    except (KeyError, TypeError, RuntimeError):
         return False
 
 
-def handle(ctx, method, path, query, body):
+def _safe_folder(raw: Any) -> str | None:
+    """Resolved absolute folder, or None when it is malformed, missing or forbidden."""
+    if not isinstance(raw, str) or not FOLDER.fullmatch(raw.strip()):
+        return None
+    real = os.path.realpath(raw.strip())
+    if not FOLDER.fullmatch(real) or not os.path.isdir(real) or real in FORBIDDEN_EXACT:
+        return None
+    if any(real == t or real.startswith(t + "/") for t in FORBIDDEN_TREES) or any(p.startswith(".") for p in real.split("/")):
+        return None
+    return real
+
+
+def _connect_args(ctx: dict, svc: dict, name: str, data: dict) -> list[str] | tuple:
+    """Arguments of `maxxing mcp add`, or an error reply."""
+    args = [name]
+    if svc.get("command"):
+        cmd = svc["command"]
+        if svc.get("folder"):
+            folder = _safe_folder(data.get("folder"))
+            if folder is None:
+                return _error(400, "bad_folder", "Give an existing absolute folder (letters, digits, - _ . /), "
+                              "not a system folder")
+            cmd = cmd.replace("{folder}", folder)
+        return args + ["--command", cmd]
+    args.append(svc["url"])
+    if svc.get("key"):
+        key = svc["key"]["name"]   # only the key of the catalogue, never one typed by the caller
+        if not _has_key(ctx, key):
+            return _error(400, "no_key", f"Add the key {key} in Settings -> Keys first")
+        # the reference, never the value: expanded at each start
+        args += ["--header", f"{svc['key']['header']}: {svc['key']['prefix']}${{{key}}}"]
+    return args
+
+
+def handle(ctx: dict, method: str, path: str, query: dict, body: Any) -> Any:
+    """Extension API: GET services, GET installed, POST connect."""
     if path == "installed" and method == "GET":   # slow (about 10 s on a Raspberry Pi): asked after the catalogue
-        return {"installed": _installed()}
+        return _installed()
     if path == "services" and method == "GET":
         out = []
-        for s in SERVICES:
-            d = {k: v for k, v in s.items() if k not in ("url", "command")}
-            d["keyReady"] = _has_key(ctx, s["key"]["name"]) if s.get("key") else None
-            out.append(d)
+        for svc in SERVICES:
+            item = {k: v for k, v in svc.items() if k not in ("url", "command")}
+            item["keyReady"] = _has_key(ctx, svc["key"]["name"]) if svc.get("key") else None
+            out.append(item)
         return {"services": out}
     if path == "connect" and method == "POST":
-        b = body if isinstance(body, dict) else {}
-        s = BY_ID.get(str(b.get("id", "")))
-        if not s:
-            return 404, {"error": "unknown_service", "message": "Unknown service"}
-        name = str(b.get("name") or s["id"])
-        if not NAME.match(name):
-            return 400, {"error": "bad_name", "message": "Name: starts with a letter or digit, then letters, digits, - _ ."}
-        args = [name]
-        if s.get("command"):
-            cmd = s["command"]
-            if s.get("folder"):
-                folder = str(b.get("folder", "")).strip()
-                if not FOLDER.match(folder) or folder.startswith("/-"):
-                    return 400, {"error": "bad_folder", "message": "Give an absolute folder path (letters, digits, - _ . /)"}
-                real = os.path.realpath(folder)
-                if not os.path.isdir(real) or real in FORBIDDEN or real.startswith("/var/lib/") \
-                        or not FOLDER.match(real):
-                    return 400, {"error": "bad_folder", "message": "This folder is not allowed or does not exist"}
-                folder = real
-                cmd = cmd.replace("{folder}", folder)
-            args += ["--command", cmd]
-        else:
-            args.append(s["url"])
-            if s.get("key"):
-                key = s["key"]["name"]  # only the key of the catalogue, never one typed by the caller
-                if not _has_key(ctx, key):
-                    return 400, {"error": "no_key", "message": f"Add the key {key} in Settings -> Keys first"}
-                # the reference, never the value: expanded at each start
-                args += ["--header", f"{s['key']['header']}: {s['key']['prefix']}${{{key}}}"]
+        if not isinstance(body, dict):
+            return _error(400, "bad_body", "Expected a JSON object")
+        svc = BY_ID.get(body.get("id")) if isinstance(body.get("id"), str) else None
+        if svc is None:
+            return _error(404, "unknown_service", "Unknown service")
+        name = body.get("name") or svc["id"]
+        if not isinstance(name, str) or not NAME.fullmatch(name):
+            return _error(400, "bad_name", "Name: starts with a letter or digit, then letters, digits, - _ .")
+        args = _connect_args(ctx, svc, name, body)
+        if isinstance(args, tuple):
+            return args
         code, out = _maxxing("add", *args)
         if code != 0:
-            return 400, {"error": "add_failed", "message": out[-300:] or "maxxing mcp add failed"}
-        return {"ok": True, "name": name, "auth": s["auth"]}
-    return 404, {"error": "not_found", "message": f"{method} {path}"}
+            return _error(400, "add_failed", out[-MAX_ERROR:] or "maxxing mcp add failed")
+        return {"ok": True, "name": name, "auth": svc["auth"]}
+    return _error(404, "not_found", f"{method} {path}")
