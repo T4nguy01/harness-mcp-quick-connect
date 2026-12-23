@@ -115,9 +115,15 @@ class Folder(unittest.TestCase):
 
     def test_ordinary_folder_accepted(self):
         # /var/tmp is not /var/lib: a name that only shares a prefix with a forbidden tree is allowed
-        for f in ("/var/tmp", "/usr/share"):
+        for f in ("/var/tmp", "/root/maxxing"):
             if os.path.isdir(f):
                 self.assertEqual(api._safe_folder(f), os.path.realpath(f), f)
+
+    def test_sensitive_folders_refused(self):
+        # /usr, the Claude settings and the SSH keys of the service account; /root contains them, so it is refused
+        for f in ("/usr", "/usr/share", "/usr/local/bin", "/root", "/root/",
+                  "/root/.claude", "/root/.claude/skills", "/root/.claude-harness", "/root/.ssh"):
+            self.assertIsNone(api._safe_folder(f), repr(f))
 
 
 class Robustness(unittest.TestCase):

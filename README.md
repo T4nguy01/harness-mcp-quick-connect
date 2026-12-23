@@ -42,7 +42,7 @@ Code: MIT (see LICENSE). Logos: [selfh.st/icons](https://github.com/selfhst/icon
 ## Security notes
 
 - The local servers (Filesystem, Fetch, Memory) are pinned to one version (`server-filesystem@2.5.0`, `server-memory@2.2.4`, `mcp-server-fetch==2026.11.11`). They are downloaded with `npx` or `uvx` and **run as the user of the Harness server (root on a standard install) at the start of each session**. Read what you connect.
-- Filesystem: the folder is resolved with `realpath`; `/` and the trees `/var/lib` (where Harness keeps its data), `/etc`, `/proc`, `/sys`, `/dev`, `/boot`, `/opt/claude-maxxing` are refused, as is any folder that contains one of them (`/var`, `/opt`), and any hidden folder (name starting with a dot). Any other folder is allowed, `/root` included: choose a narrow one; only letters, digits, `- _ . /` are allowed.
+- Filesystem: the folder is resolved with `realpath`; `/` and the trees `/var/lib` (where Harness keeps its data), `/etc`, `/proc`, `/sys`, `/dev`, `/boot`, `/usr`, `/opt/claude-maxxing`, `/root/.claude`, `/root/.claude-harness` and `/root/.ssh` are refused, as is any folder that contains one of them (`/var`, `/opt`, `/root`), and any hidden folder (name starting with a dot). Work folders below `/root`, such as `/root/maxxing`, are allowed: choose a narrow one; only letters, digits, `- _ . /` are allowed.
 - The server name starts with a letter or digit. The key is always the one of the catalogue and cannot be typed.
 
 ## Contributing

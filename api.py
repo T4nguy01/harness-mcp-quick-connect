@@ -48,7 +48,8 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")   # server name: no leadin
 FOLDER = re.compile(r"/[A-Za-z0-9_./-]*")               # strict: the folder goes into one --command string
 # Filesystem folders that are never offered to a model (checked after realpath). Hidden folders are refused too.
 FORBIDDEN_EXACT = ("/",)
-FORBIDDEN_TREES = ("/var/lib", "/etc", "/proc", "/sys", "/dev", "/boot", "/opt/claude-maxxing")
+FORBIDDEN_TREES = ("/var/lib", "/etc", "/proc", "/sys", "/dev", "/boot", "/opt/claude-maxxing", "/usr",
+                   "/root/.claude", "/root/.claude-harness", "/root/.ssh")   # Claude settings and SSH keys of the service account
 # A folder is refused when it is inside one of these, when it IS one, or when it CONTAINS one (e.g. /var holds /var/lib).
 TIMEOUT = 25        # seconds; the worker limit is 30
 MAX_ERROR = 300     # characters of `maxxing` output given back to the page
