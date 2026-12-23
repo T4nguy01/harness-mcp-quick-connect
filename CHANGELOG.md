@@ -3,7 +3,7 @@
 ## 1.1.0 - 2026-12-19
 ### Security
 - Local servers pinned: `server-filesystem@2.5.0`, `server-memory@2.2.4`, `mcp-server-fetch==2026.11.11`.
-- Filesystem folder resolved with `realpath`; `/`, `/var/lib`, `/etc`, `/proc`, `/sys`, `/dev`, `/boot` and any hidden folder refused; strict character list.
+- Filesystem folder resolved with `realpath`; `/`, `/var/lib`, `/etc`, `/proc`, `/sys`, `/dev`, `/boot`, `/opt/claude-maxxing` and any hidden folder refused, and so is any folder that contains one of them (e.g. `/var`); strict character list.
 - Server name must start with a letter or digit. The key is always the one of the catalogue.
 - `maxxing` calls no longer raise on timeout or when the command is missing.
 ### Changed

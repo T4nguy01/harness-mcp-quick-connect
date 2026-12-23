@@ -98,6 +98,27 @@ class Folder(unittest.TestCase):
     def test_inner_newline_refused(self):
         self.assertIsNone(api._safe_folder("/tmp\n/x"))
 
+    def test_parent_of_forbidden_refused(self):
+        # /var contains /var/lib (Keys vault): a folder that contains a forbidden one is refused too
+        for f in ("/var", "/var/", "/opt", "/opt/", "/usr/../var"):
+            self.assertIsNone(api._safe_folder(f), repr(f))
+
+    def test_forbidden_tree_itself_and_below_refused(self):
+        for f in ("/opt/claude-maxxing", "/opt/claude-maxxing/web", "/var/lib/claude-maxxing/tools"):
+            self.assertIsNone(api._safe_folder(f), repr(f))
+
+    def test_symlink_to_parent_of_forbidden_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            link = os.path.join(d, "v")
+            os.symlink("/var", link)
+            self.assertIsNone(api._safe_folder(link))
+
+    def test_ordinary_folder_accepted(self):
+        # /var/tmp is not /var/lib: a name that only shares a prefix with a forbidden tree is allowed
+        for f in ("/var/tmp", "/usr/share"):
+            if os.path.isdir(f):
+                self.assertEqual(api._safe_folder(f), os.path.realpath(f), f)
+
 
 class Robustness(unittest.TestCase):
     def test_timeout_does_not_raise(self):
